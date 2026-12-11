@@ -50,10 +50,10 @@ Install 5 MCP servers in Claude Desktop (filesystem, git, github, postgres, your
 
 The client sees **two tools**:
 
-- `search_tools(query, limit=20)` — ranks tools across every connected server by keyword match on name + description + server tag.
-- `execute_tool(name, arguments)` — resolves `server.tool` and forwards the call. Returns the server's reply verbatim.
+- `search_tools(query, limit=20, server=None, offset=0)` — ranks tools across every connected server by unicode-normalized keyword match on name + description + server tag, with per-server filtering and offset pagination.
+- `execute_tool(name, arguments)` — resolves `server.tool`, enforces the policy engine, forwards the call under per-server timeout / concurrency / rate-limit / circuit-breaker guards.
 
-Downstream servers run exactly as before. Gateway launches them, muxes their tool lists, logs every call.
+Downstream servers run exactly as before. Gateway launches them, muxes their tool lists, logs every call with a UUID request id and the authenticated client id.
 
 ---
 
@@ -112,13 +112,17 @@ Starts every server, lists their tools, reports which ones answered. Exits non-z
 }
 ```
 
-**Cursor / Zed** (streamable HTTP):
+**Cursor / Zed** (streamable HTTP, authenticated):
 
 ```bash
+export MCP_GATEWAY_TOKEN="$(openssl rand -hex 32)"
 mcp-gateway run gateway.yml -t http --port 7823
 ```
 
-Then add `http://localhost:7823/mcp` as an MCP server in your editor.
+Then add `http://localhost:7823/mcp` as an MCP server in your editor, with
+`Authorization: Bearer <token>` in its headers. Binding on a non-loopback
+host also requires `--public`. Always put TLS in front — see
+[`SECURITY.md`](SECURITY.md).
 
 ---
 
@@ -127,7 +131,7 @@ Then add `http://localhost:7823/mcp` as an MCP server in your editor.
 ### `search_tools`
 
 ```python
-search_tools(query: str, limit: int = 20) -> list[ToolMatch]
+search_tools(query: str, limit: int = 20, server: str | None = None, offset: int = 0) -> list[ToolMatch]
 ```
 
 Returns ranked matches. Each result includes the qualified name (`server.tool`), description, and relevance score.
@@ -170,11 +174,36 @@ servers:
     tools:                      # optional, per-server filter
       include: [<name>, ...]    # allowlist; if set, only these tools exposed
       exclude: [<name>, ...]    # denylist; applied after include
-    timeout_seconds: 30         # optional, per-call timeout
+    resilience:                 # optional, defaults are conservative
+      timeout_s: 30             # per-call timeout
+      max_concurrency: 8        # in-flight calls per server
+      rate_limit_per_s: 20      # token-bucket refill rate
+      rate_burst: 40            # bucket size
+      circuit_failure_threshold: 5
+      circuit_reset_s: 30
+
+auth:
+  token_env: MCP_GATEWAY_TOKEN  # env var holding the shared token
+  require_for_http: true        # refuse HTTP requests without a bearer token
+  clients:                      # optional named identities
+    - name: alice
+      token: env:ALICE_TOKEN    # or a literal, but prefer env:
+  policies:                     # glob-style allow/deny; any rule → default-deny
+    - effect: allow
+      client: alice
+      action: "*"               # search | execute | *
+      server: fs
+      tool: "read_*"
+    - effect: deny
+      tool: "git_reset"
 
 audit:
-  path: <path>                  # SQLite file; defaults to ./audit.sqlite
-  enabled: true                 # set false to disable auditing
+  path: <path>                  # SQLite file; defaults to ./mcp-gateway.db
+  retention_days: 30            # vacuum older rows on startup (0 = never)
+
+logging:
+  level: INFO
+  json: false                   # set true for structured JSON on stderr
 ```
 
 See [`examples/`](examples/) for three complete configs.
@@ -184,19 +213,20 @@ See [`examples/`](examples/) for three complete configs.
 ## CLI
 
 ```bash
-mcp-gateway run <config>              # start the gateway (stdio by default)
-mcp-gateway run <config> -t http      # streamable HTTP mode
-mcp-gateway run <config> --port 7823  # custom HTTP port
+mcp-gateway run <config>              # start over stdio
+mcp-gateway run <config> -t http      # streamable HTTP (127.0.0.1:8808)
+mcp-gateway run <config> -t http --public --host 0.0.0.0
 
-mcp-gateway doctor <config>           # validate config + probe every server
-mcp-gateway logs -n 100               # tail the audit log (latest first)
+mcp-gateway doctor <config>           # validate config + auth + probe every server
+mcp-gateway logs -n 100               # tail the audit log
 mcp-gateway logs --server fs          # filter by server
 mcp-gateway logs --tool read_file     # filter by tool
+mcp-gateway logs --client alice       # filter by authenticated client
+mcp-gateway logs --status error --since 2h
+mcp-gateway logs --request-id abc123de --json
 
 mcp-gateway --version
 ```
-
-All commands respect `--audit` to point at a non-default SQLite file.
 
 ---
 
@@ -212,17 +242,22 @@ All commands respect `--audit` to point at a non-default SQLite file.
 
 Every tool call writes one row to the SQLite file:
 
-| column       | type    | note                                      |
-|--------------|---------|-------------------------------------------|
-| `id`         | INTEGER | rowid                                     |
-| `ts`         | TEXT    | ISO-8601 UTC                              |
-| `server`     | TEXT    | upstream server name                      |
-| `tool`       | TEXT    | tool name (unqualified)                   |
-| `arg_hash`   | TEXT    | SHA-256 of the JSON arguments             |
-| `latency_ms` | INTEGER | round-trip including gateway overhead     |
-| `status`     | TEXT    | `ok`, `error`, `timeout`                  |
+| column        | type    | note                                      |
+|---------------|---------|-------------------------------------------|
+| `id`          | INTEGER | rowid                                     |
+| `ts`          | TEXT    | ISO-8601 UTC, millisecond precision       |
+| `request_id`  | TEXT    | UUID, propagated through logs             |
+| `client_id`   | TEXT    | from the bearer token, or `local-stdio`   |
+| `kind`        | TEXT    | `search_tools` or `execute_tool`          |
+| `server`      | TEXT    | upstream server name                      |
+| `tool`        | TEXT    | tool name (unqualified)                   |
+| `arg_hash`    | TEXT    | SHA-256 of the JSON arguments (never the args) |
+| `ok`          | INT     | 1 / 0                                     |
+| `error_code`  | TEXT    | `timeout`, `rate_limited`, `circuit_open`, `auth`, `forbidden`, `not_found`, `downstream_error` |
+| `error`       | TEXT    | redacted error message                    |
+| `latency_ms`  | INTEGER | round-trip including gateway overhead     |
 
-The hash lets you correlate repeated calls without storing the arguments themselves. WAL mode on, so `mcp-gateway logs` can read while the gateway writes.
+The hash lets you correlate repeated calls without storing the arguments themselves. Error strings are scrubbed of tokens, keys and `Authorization:` headers before they hit disk. WAL mode on, so `mcp-gateway logs` can read while the gateway writes.
 
 ---
 
@@ -234,17 +269,19 @@ This is the same pattern Anthropic's first-party integrations (PayPal, Uber, Zap
 
 ## Status
 
-**v0.1 (current)** — stdio downstream, stdio + streamable HTTP upstream, keyword ranking, SQLite audit, YAML config. No auth, no rate limiting, no OAuth. Intended for local dev and single-user deployments.
+**v0.2 (current)** — bearer-token auth on HTTP, glob-style allow/deny policies per client × action × server × tool, per-server timeout / concurrency / rate-limit / circuit-breaker, audit v2 with `request_id`/`client_id`/`error_code`/retention, unicode-normalized search with server filter and offset pagination, structured JSON logs with secret redaction, hardened Dockerfile.
 
-**v0.2 (in progress)** — Bearer-token auth on HTTP, per-client authz, timeouts + circuit breaker + rate limit, HTTP upstream transport, structured JSON logs, `/health` endpoints, test coverage to 85 %, `SECURITY.md`, Dockerfile. Target: production-ready.
+**v0.3 (planned)** — HTTP downstream transport, `/health` + Prometheus endpoints, response-size enforcement past the current ceiling.
 
-Follow the [roadmap in CHANGELOG.md](CHANGELOG.md) and [issues](https://github.com/rasgadocarlos2-jpg/mcp-gateway/issues).
+**v0.4 (planned)** — opt-in semantic search over tool descriptions (embeddings), web dashboard.
+
+Follow the [roadmap in CHANGELOG.md](CHANGELOG.md), security notes in [SECURITY.md](SECURITY.md), and [issues](https://github.com/rasgadocarlos2-jpg/mcp-gateway/issues).
 
 ---
 
 ## Contributing
 
-PRs welcome. For anything non-trivial, open an issue first so we can agree on shape. Development setup:
+PRs welcome — see [`CONTRIBUTING.md`](CONTRIBUTING.md). Development setup:
 
 ```bash
 git clone https://github.com/rasgadocarlos2-jpg/mcp-gateway
@@ -254,9 +291,10 @@ python -m venv .venv && .venv/Scripts/activate      # Windows
 pip install -e ".[dev]"
 pytest -q
 ruff check .
+mypy src
 ```
 
-32 tests on the v0.1 line, more landing with v0.2.
+90+ tests covering config parsing, auth, redaction, resilience, audit v2, search ranking, CLI, and gateway control flow.
 
 ---
 

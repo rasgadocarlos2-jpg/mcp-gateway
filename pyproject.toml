@@ -1,6 +1,6 @@
 [project]
 name = "mcp-gateway"
-version = "0.1.0"
+version = "0.2.0"
 description = "A single MCP endpoint that fans out to many. Chain your MCP servers, search their tools, audit every call."
 readme = "README.md"
 license = { text = "MIT" }

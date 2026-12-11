@@ -1,0 +1,27 @@
+# Dev/test compose file for mcp-gateway.
+# `docker compose up` → HTTP transport on http://localhost:8808/mcp
+# Provide a config.yml and MCP_GATEWAY_TOKEN before running.
+
+services:
+  mcp-gateway:
+    build: .
+    image: mcp-gateway:latest
+    container_name: mcp-gateway
+    environment:
+      MCP_GATEWAY_TOKEN: "${MCP_GATEWAY_TOKEN:?set MCP_GATEWAY_TOKEN in your shell or .env}"
+    volumes:
+      - ./config.yml:/app/config.yml:ro
+      - mcp-gateway-data:/data
+    ports:
+      - "127.0.0.1:8808:8808"
+    restart: unless-stopped
+    read_only: true
+    tmpfs:
+      - /tmp
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+
+volumes:
+  mcp-gateway-data:
