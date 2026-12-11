@@ -1,5 +1,7 @@
 # mcp-gateway
 
+<!-- mcp-name: io.github.rasgadocarlos2-jpg/mcp-gateway -->
+
 [![PyPI](https://img.shields.io/pypi/v/mcp-gateway.svg)](https://pypi.org/project/mcp-gateway/)
 [![Python](https://img.shields.io/pypi/pyversions/mcp-gateway.svg)](https://pypi.org/project/mcp-gateway/)
 [![License](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)

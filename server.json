@@ -1,0 +1,21 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
+  "name": "io.github.rasgadocarlos2-jpg/mcp-gateway",
+  "title": "MCP Gateway",
+  "description": "Run multiple MCP servers behind one connection. Exposes search_tools and execute_tool meta-tools so agents discover and call tools across the whole stack without blowing out context on tool schemas. SQLite audit log, YAML config, stdio and HTTP upstream.",
+  "repository": {
+    "url": "https://github.com/rasgadocarlos2-jpg/mcp-gateway",
+    "source": "github"
+  },
+  "version": "0.1.0",
+  "packages": [
+    {
+      "registryType": "pypi",
+      "identifier": "mcp-gateway",
+      "version": "0.1.0",
+      "transport": {
+        "type": "stdio"
+      }
+    }
+  ]
+}
