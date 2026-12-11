@@ -1,9 +1,10 @@
 """Tests for the SQLite audit log."""
 from __future__ import annotations
 
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
-from mcp_gateway.audit import AuditLog, hash_args
+from mcp_gateway.audit import AuditLog, hash_args, normalize_error_code
 
 
 def test_hash_args_stable() -> None:
@@ -62,6 +63,92 @@ def test_wal_mode_enabled(tmp_path: Path) -> None:
     with sqlite3.connect(db) as conn:
         mode = conn.execute("PRAGMA journal_mode;").fetchone()[0]
     assert mode.lower() == "wal"
+
+
+def test_normalize_error_code_known() -> None:
+    assert normalize_error_code(TimeoutError()) == "timeout"
+    assert normalize_error_code(None) is None
+    assert normalize_error_code(ValueError("x")) == "downstream_error"
+
+
+def test_tail_filters_by_server_and_client(tmp_path: Path) -> None:
+    audit = AuditLog(tmp_path / "audit.db")
+    audit.record(
+        kind="execute_tool", server="fs", tool="read", args=None, ok=True,
+        error=None, latency_ms=1, client_id="alice", request_id="r1",
+    )
+    audit.record(
+        kind="execute_tool", server="fs", tool="read", args=None, ok=True,
+        error=None, latency_ms=1, client_id="bob", request_id="r2",
+    )
+    audit.record(
+        kind="execute_tool", server="git", tool="commit", args=None, ok=False,
+        error="boom", latency_ms=1, error_code="downstream_error",
+        client_id="alice", request_id="r3",
+    )
+    by_server = audit.tail(server="fs")
+    assert len(by_server) == 2
+    by_client = audit.tail(client_id="alice")
+    assert len(by_client) == 2
+    by_request = audit.tail(request_id="r3")
+    assert len(by_request) == 1
+    errors = audit.tail(status="error")
+    assert len(errors) == 1 and errors[0]["error_code"] == "downstream_error"
+
+
+def test_tail_since_filter(tmp_path: Path) -> None:
+    audit = AuditLog(tmp_path / "audit.db")
+    audit.record(
+        kind="search_tools", server=None, tool=None, args=None, ok=True,
+        error=None, latency_ms=1,
+    )
+    future = datetime.now(UTC) + timedelta(hours=1)
+    assert audit.tail(since=future) == []
+    past = datetime.now(UTC) - timedelta(hours=1)
+    assert len(audit.tail(since=past)) == 1
+
+
+def test_record_redacts_error_messages(tmp_path: Path) -> None:
+    audit = AuditLog(tmp_path / "audit.db")
+    audit.record(
+        kind="execute_tool", server="fs", tool="read", args=None, ok=False,
+        error="Authorization: Bearer secrettoken1234567890abcdef",
+        latency_ms=1,
+    )
+    (row,) = audit.tail()
+    assert "secrettoken1234567890abcdef" not in (row["error"] or "")
+    assert "REDACTED" in (row["error"] or "")
+
+
+def test_vacuum_drops_old_rows(tmp_path: Path) -> None:
+    audit = AuditLog(tmp_path / "audit.db", retention_days=1)
+    audit.record(
+        kind="search_tools", server=None, tool=None, args=None, ok=True,
+        error=None, latency_ms=1,
+    )
+    # Manually age the row to 5 days ago.
+    import sqlite3
+    old_ts = (datetime.now(UTC) - timedelta(days=5)).isoformat(timespec="milliseconds")
+    with sqlite3.connect(audit.path) as conn:
+        conn.execute("UPDATE calls SET ts = ?", (old_ts,))
+        conn.commit()
+    deleted = audit.vacuum()
+    assert deleted == 1
+    assert audit.tail() == []
+
+
+def test_audit_write_failure_does_not_raise(tmp_path: Path, monkeypatch) -> None:
+    audit = AuditLog(tmp_path / "audit.db")
+
+    def _boom(*a, **k):
+        raise RuntimeError("disk full")
+
+    monkeypatch.setattr(audit, "_connect", _boom)
+    # Must not propagate.
+    audit.record(
+        kind="search_tools", server=None, tool=None, args=None, ok=True,
+        error=None, latency_ms=1,
+    )
 
 
 def test_tail_respects_limit(tmp_path: Path) -> None:
