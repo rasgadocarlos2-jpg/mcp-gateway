@@ -33,7 +33,7 @@ def test_empty_config_is_valid(tmp_path: Path) -> None:
     cfg = load_config(_write(tmp_path, "servers: []\n"))
     assert cfg.servers == []
     assert cfg.name == "mcp-gateway"
-    assert cfg.audit_db == "mcp-gateway.db"
+    assert cfg.audit_db_path == "mcp-gateway.db"
 
 
 def test_duplicate_server_names_rejected(tmp_path: Path) -> None:
