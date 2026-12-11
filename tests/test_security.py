@@ -6,14 +6,13 @@ import pytest
 from mcp_gateway.config import AuthConfig, ClientConfig, GatewayConfig, PolicyRule
 from mcp_gateway.security import (
     ANONYMOUS,
-    AuthError,
     Authenticator,
+    AuthError,
     ForbiddenError,
     PolicyEngine,
     redact,
     redact_mapping,
 )
-
 
 # ----- redact ------------------------------------------------------------
 

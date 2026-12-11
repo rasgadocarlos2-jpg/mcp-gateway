@@ -13,7 +13,6 @@ from typing import Literal
 import yaml
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
-
 # ---------- tool filter ----------
 
 
@@ -208,10 +207,9 @@ class GatewayConfig(BaseModel):
 
     @model_validator(mode="after")
     def _merge_legacy_audit_db(self) -> GatewayConfig:
-        if self.audit_db:
-            # Legacy top-level `audit_db` wins over default path only.
-            if self.audit.path == "mcp-gateway.db":
-                object.__setattr__(self.audit, "path", self.audit_db)
+        # Legacy top-level `audit_db` wins over default path only.
+        if self.audit_db and self.audit.path == "mcp-gateway.db":
+            object.__setattr__(self.audit, "path", self.audit_db)
         return self
 
     @property
