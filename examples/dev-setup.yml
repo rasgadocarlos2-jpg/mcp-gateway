@@ -1,0 +1,16 @@
+# Common developer setup: filesystem + git behind one endpoint.
+# Point your MCP client at mcp-gateway, and it sees every tool from both.
+
+audit_db: mcp-gateway.db
+
+servers:
+  - name: fs
+    command: ["uvx", "mcp-server-filesystem", "."]
+    tools:
+      # Comment out the include list to expose every tool.
+      include: [read_file, list_directory, search_files]
+
+  - name: git
+    command: ["uvx", "mcp-server-git", "--repository", "."]
+    tools:
+      exclude: [git_reset, git_clean]

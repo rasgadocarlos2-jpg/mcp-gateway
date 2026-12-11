@@ -1,0 +1,22 @@
+# The Angolan MCP stack: central bank rates + supermarket prices + food delivery,
+# chained behind one gateway. Swap `uvx` commands for `python -m` or a local path
+# if you installed them from source.
+
+audit_db: mcp-gateway.db
+
+servers:
+  - name: bna
+    command: ["uvx", "bna-mcp"]
+
+  - name: angomart
+    command: ["uvx", "angomart-mcp"]
+
+  - name: tupuca
+    command: ["uvx", "tupuca-mcp"]
+    tools:
+      # The gateway sees every tool, but only the search + listing ones are
+      # exposed upstream — ordering/payment stays out of the agent's reach.
+      include:
+        - tupuca_search_restaurants
+        - tupuca_get_menu
+        - tupuca_list_categories

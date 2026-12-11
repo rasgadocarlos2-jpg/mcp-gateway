@@ -1,0 +1,6 @@
+# Minimal: one downstream MCP server exposed through the gateway.
+# Replace `command` with whatever MCP server you want to proxy.
+
+servers:
+  - name: fs
+    command: ["uvx", "mcp-server-filesystem", "."]
