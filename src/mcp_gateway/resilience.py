@@ -18,9 +18,10 @@ from __future__ import annotations
 import asyncio
 import random
 import time
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
-from enum import Enum
-from typing import Awaitable, Callable, TypeVar
+from enum import StrEnum
+from typing import TypeVar
 
 from .config import ResilienceConfig
 
@@ -39,7 +40,7 @@ class ResponseTooLarge(Exception):
     """A downstream response exceeded the configured byte ceiling."""
 
 
-class CircuitState(str, Enum):
+class CircuitState(StrEnum):
     CLOSED = "closed"
     OPEN = "open"
     HALF_OPEN = "half_open"

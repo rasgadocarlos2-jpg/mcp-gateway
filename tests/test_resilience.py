@@ -16,7 +16,6 @@ from mcp_gateway.resilience import (
     exponential_backoff,
 )
 
-
 # ---- token bucket -------------------------------------------------------
 
 
