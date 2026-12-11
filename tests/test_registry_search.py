@@ -5,8 +5,9 @@ real downstream processes.
 """
 from __future__ import annotations
 
-from mcp_gateway.config import GatewayConfig
+from mcp_gateway.config import GatewayConfig, ResilienceConfig
 from mcp_gateway.registry import DownstreamError, Registry, ToolEntry, _ServerHandle
+from mcp_gateway.resilience import ServerResilience
 
 
 def _make_registry_with_tools(tools: list[ToolEntry]) -> Registry:
@@ -19,7 +20,12 @@ def _make_registry_with_tools(tools: list[ToolEntry]) -> Registry:
 
     for name, entries in by_server.items():
         cfg = ServerConfig(name=name, command=["x"])
-        handle = _ServerHandle(cfg=cfg, session=None, tools=entries)  # type: ignore[arg-type]
+        handle = _ServerHandle(
+            cfg=cfg,
+            session=None,  # type: ignore[arg-type]
+            tools=entries,
+            resilience=ServerResilience(ResilienceConfig()),
+        )
         r._servers[name] = handle
     r._tools = list(tools)
     return r
@@ -100,6 +106,38 @@ def test_resolve_unknown_raises() -> None:
 
     with pytest.raises(DownstreamError, match="unknown"):
         r.resolve("nope")
+
+
+def test_search_server_filter() -> None:
+    r = _make_registry_with_tools([
+        ToolEntry(server="fs", name="read_file", description="open a file"),
+        ToolEntry(server="git", name="read_commit", description="open a commit"),
+    ])
+    out = r.search("read", server="fs")
+    assert len(out) == 1
+    assert out[0][0].server == "fs"
+
+
+def test_search_pagination_offset() -> None:
+    tools = [ToolEntry(server="s", name=f"match_{i}", description="query match") for i in range(5)]
+    r = _make_registry_with_tools(tools)
+    page1 = r.search("match", limit=2, offset=0)
+    page2 = r.search("match", limit=2, offset=2)
+    page3 = r.search("match", limit=2, offset=4)
+    assert len(page1) == 2
+    assert len(page2) == 2
+    assert len(page3) == 1
+    # No duplicates between pages.
+    seen = {t.qualified_name for t, _ in page1 + page2 + page3}
+    assert len(seen) == 5
+
+
+def test_search_unicode_normalization() -> None:
+    r = _make_registry_with_tools([
+        ToolEntry(server="s", name="busca", description="procurar café quente"),
+    ])
+    assert len(r.search("cafe")) == 1
+    assert len(r.search("CAFÉ")) == 1
 
 
 def test_resolve_unknown_server_raises() -> None:
